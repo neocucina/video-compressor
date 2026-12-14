@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>视频压缩工具</title>
+<meta name="claude:search" content="A browser-based video compressor: drop in a video, pick a resolution and quality or a target file size, and the page re-encodes it locally with the hardware encoder into a smaller MP4 to download. Nothing is uploaded. Large green drop zone, preset buttons, progress bar and a before/after size comparison. Also called a video shrinker or video size reducer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07130d);--ink:light-dark(#0b0b10,#e9f5ee);--mute:light-dark(#555a63,#9fb3a8);--g:#00a862;--mist:light-dark(#eafaf2,#0d2419);--line:light-dark(#d9e6df,#1d3a2b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Space Grotesk",Inter,system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,48px)}
+h2{font-size:22px;margin-bottom:12px}
+.band{padding-block:clamp(24px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:var(--g);color:#fff;padding-block:clamp(20px,3vw,36px)}
+header p{margin:8px 0 0;max-width:60ch;opacity:.95}
+.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+#drop{display:grid;place-items:center;text-align:center;min-height:300px;border:2px dashed var(--g);border-radius:14px;background:var(--mist);padding:24px;cursor:pointer;position:relative;overflow:hidden}
+#drop.over{background:color-mix(in srgb,var(--g) 18%,var(--bg))}
+#drop video{width:100%;max-height:420px;border-radius:10px;background:#000;display:block}
+#drop .hint .big{font-size:26px;margin-bottom:6px}
+#drop .hint{color:var(--mute)}
+#drop .hint b{color:var(--ink)}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;color:var(--mute);font-size:14px}
+.meta b{color:var(--ink);font-weight:600}
+fieldset{border:0;padding:0;margin:0 0 20px}
+legend{font-weight:600;margin-bottom:8px;padding:0}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg label{flex:1 1 90px}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:block;text-align:center;min-height:44px;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;cursor:pointer;font-size:15px;line-height:1.3}
+.seg span small{display:block;color:var(--mute);font-size:13px}
+.seg input:checked+span{border-color:var(--g);background:var(--mist);box-shadow:inset 0 0 0 1px var(--g)}
+.seg input:focus-visible+span{outline:3px solid var(--g);outline-offset:2px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input[type=number]{font:inherit;font-size:16px;width:120px;min-height:44px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+button{font:600 16px Inter,system-ui,sans-serif;min-height:48px;padding:10px 22px;border-radius:10px;border:0;background:var(--g);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#est{color:var(--mute);font-size:14px;margin-top:6px}
+.bar{height:12px;border-radius:6px;background:var(--mist);overflow:hidden;margin:14px 0 6px}
+.bar i{display:block;height:100%;width:0;background:var(--g);transition:width .3s}
+#status{font-size:14px;color:var(--mute);min-height:1.5em}
+#result{display:none;margin-top:28px;border-top:1px solid var(--line);padding-top:24px}
+.cmp{display:grid;gap:10px;margin:14px 0 18px}
+.cmp div{display:grid;grid-template-columns:5em minmax(0,1fr) 6em;gap:10px;align-items:center;font-size:15px}
+.cmp s{display:block;height:22px;border-radius:5px;background:var(--line);text-decoration:none}
+.cmp .n s{background:var(--g)}
+.cmp em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.big.saved{font-size:clamp(36px,6vw,56px);color:var(--g)}
+#out{width:100%;max-height:360px;border-radius:10px;background:#000;margin-bottom:14px}
+.note{font-size:14px;color:var(--mute);margin-top:14px}
+.tips{background:var(--mist)}
+.tips ul{margin:0;padding-left:1.2em;display:grid;gap:6px;max-width:80ch}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>视频压缩工具</h1>
+<p>选一个视频，挑分辨率和画质，在你自己的浏览器里重新编码成更小的文件。视频不会上传到任何地方。</p>
+</div></header>
+
+<main class="band"><div class="wrap grid">
+<section>
+  <div id="drop" tabindex="0" role="button" aria-label="选择或拖入视频">
+    <div class="hint" id="hint"><div class="big">拖入视频，或点这里选择</div>支持 <b>MP4、MOV、WebM</b> 等浏览器能播放的格式</div>
+  </div>
+  <input type="file" id="file" accept="video/*" hidden>
+  <div class="meta" id="meta"></div>
+</section>
+
+<section>
+  <fieldset>
+    <legend>压缩方式</legend>
+    <div class="seg" id="modeSeg">
+      <label><input type="radio" name="mode" value="q" checked><span>按画质</span></label>
+      <label><input type="radio" name="mode" value="s"><span>按目标大小</span></label>
+    </div>
+  </fieldset>
+
+  <fieldset id="qBox">
+    <legend>画质</legend>
+    <div class="seg">
+      <label><input type="radio" name="q" value="0.10"><span>高<small>几乎看不出差别</small></span></label>
+      <label><input type="radio" name="q" value="0.06" checked><span>标准<small>社媒 / 网页推荐</small></span></label>
+      <label><input type="radio" name="q" value="0.035"><span>小<small>微信 / 邮件发送</small></span></label>
+    </div>
+  </fieldset>
+
+  <fieldset id="sBox" hidden>
+    <legend>目标大小</legend>
+    <div class="row"><input type="number" id="target" min="1" step="1" value="20"> <span>MB</span></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>分辨率（按较短边）</legend>
+    <div class="seg">
+      <label><input type="radio" name="res" value="0"><span>原始</span></label>
+      <label><input type="radio" name="res" value="1080" checked><span>1080p</span></label>
+      <label><input type="radio" name="res" value="720"><span>720p</span></label>
+      <label><input type="radio" name="res" value="480"><span>480p</span></label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>声音</legend>
+    <div class="seg">
+      <label><input type="radio" name="aud" value="1" checked><span>保留</span></label>
+      <label><input type="radio" name="aud" value="0"><span>去掉</span></label>
+    </div>
+  </fieldset>
+
+  <div class="row">
+    <button id="go" disabled>开始压缩</button>
+    <button id="stop" class="ghost" hidden>取消</button>
+  </div>
+  <div id="est"></div>
+  <div class="bar"><i id="fill"></i></div>
+  <div id="status">先选一个视频。</div>
+
+  <div id="result">
+    <div class="big saved" id="saved"></div>
+    <div class="cmp" id="cmp"></div>
+    <video id="out" controls playsinline></video>
+    <div class="row">
+      <button id="dl">下载压缩后的视频</button>
+      <button id="again" class="ghost">换一个视频</button>
+    </div>
+    <div class="note" id="dlnote"></div>
+  </div>
+</section>
+</div></main>
+
+<section class="band tips"><div class="wrap">
+<h2>用之前要知道的</h2>
+<ul>
+  <li>MP4、MOV（手机拍的视频）走快速模式，用电脑或手机的硬件编码器，通常比视频时长快好几倍。WebM 等其他格式会退回慢速模式，按视频实际时长进行。</li>
+  <li>压缩时请让这个页面保持在前台。</li>
+  <li>快速模式总是输出 MP4（H.264），声音原样保留不重新压缩；慢速模式在不支持 MP4 的浏览器里会输出 WebM。</li>
+  <li>“按目标大小”是估算，实际文件通常在目标的 ±15% 以内；结果偏大时，再降一档分辨率。</li>
+  <li>手机拍的 4K 视频，选 1080p + 标准，一般能缩小到原来的 1/5 到 1/10。</li>
+</ul>
+</div></section>
+
+<script src="https://cdn.jsdelivr.net/npm/mp4box@0.5.2/dist/mp4box.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const fileIn=$('file'),drop=$('drop'),go=$('go'),stop=$('stop'),fill=$('fill'),status=$('status'),est=$('est');
+let src=null,info=null,outBlob=null,outExt='mp4',job=null,dlApi=null;
+// 不在 Claude 里打开时（本地文件或自己的网站），用普通下载
+const standalone=!(window.claude&&window.claude.use);
+
+const mb=b=>b>=1048576?(b/1048576).toFixed(1)+' MB':(b/1024).toFixed(0)+' KB';
+const dur=s=>{s=Math.round(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const val=n=>document.querySelector(`input[name=${n}]:checked`).value;
+
+function pickMime(){
+  const c=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return c.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||'';
+}
+
+function outSize(){
+  if(!info)return null;
+  const r=+val('res'),w=info.w,h=info.h,short=Math.min(w,h);
+  if(!r||short<=r)return{w:w&~1,h:h&~1};
+  const k=r/short;return{w:Math.round(w*k/2)*2,h:Math.round(h*k/2)*2};
+}
+function bitrate(){
+  const o=outSize(),aud=val('aud')==='1'?128000:0;
+  if(val('mode')==='s'){
+    const bytes=Math.max(1,+$('target').value||1)*1048576*0.95;
+    return{v:Math.max(150000,Math.floor(bytes*8/info.d-aud)),a:aud};
+  }
+  return{v:Math.round(o.w*o.h*30*+val('q')),a:aud};
+}
+function update(){
+  $('qBox').hidden=val('mode')!=='q';$('sBox').hidden=val('mode')!=='s';
+  if(!info){est.textContent='';return}
+  const o=outSize(),b=bitrate(),size=(b.v+b.a)*info.d/8;
+  est.textContent=`输出 ${o.w}×${o.h}，约 ${mb(size)}`;
+}
+document.querySelectorAll('input[type=radio],#target').forEach(e=>e.addEventListener('input',update));
+
+function load(f){
+  if(!f||!f.type.startsWith('video')&&!/\.(mp4|mov|m4v|webm|mkv)$/i.test(f.name)){status.textContent='这不是视频文件。';return}
+  if(src)URL.revokeObjectURL(src.url);
+  src={file:f,url:URL.createObjectURL(f)};
+  const v=document.createElement('video');
+  v.src=src.url;v.controls=true;v.playsInline=true;v.preload='metadata';
+  v.onloadedmetadata=()=>{
+    if(!v.videoWidth){status.textContent='浏览器无法读取这个视频的画面（可能是 HEVC 编码），请换用 Chrome 或 Safari 试试。';return}
+    info={w:v.videoWidth,h:v.videoHeight,d:v.duration};
+    $('meta').innerHTML='';
+    [['文件',f.name],['大小',mb(f.size)],['分辨率',info.w+'×'+info.h],['时长',dur(info.d)]].forEach(([k,x])=>{const s=document.createElement('span');s.append(k+' ');const b=document.createElement('b');b.textContent=x;s.append(b);$('meta').append(s)});
+    go.disabled=false;status.textContent='设置好后点「开始压缩」。';update();
+  };
+  v.onerror=()=>{status.textContent='浏览器无法打开这个视频，换一个格式试试。'};
+  drop.replaceChildren(v);
+  $('result').style.display='none';fill.style.width='0';
+}
+drop.addEventListener('click',e=>{if(e.target.tagName!=='VIDEO')fileIn.click()});
+drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fileIn.click()}});
+fileIn.addEventListener('change',()=>load(fileIn.files[0]));
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over')});
+drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');load(e.dataTransfer.files[0])});
+
+async function slowCompress(){
+  const mime=pickMime();
+  if(!mime){status.textContent='这个浏览器不支持视频录制，请用新版 Chrome、Edge 或 Safari。';return}
+  outExt=mime.includes('mp4')?'mp4':'webm';
+  const o=outSize(),b=bitrate(),keepAudio=val('aud')==='1';
+  const v=document.createElement('video');
+  v.src=src.url;v.playsInline=true;v.preload='auto';
+  await new Promise((r,j)=>{v.onloadeddata=r;v.onerror=j});
+  const cv=document.createElement('canvas');cv.width=o.w;cv.height=o.h;
+  const cx=cv.getContext('2d');
+  const stream=cv.captureStream(30);
+  let ac=null;
+  if(keepAudio){
+    try{
+      ac=new AudioContext();
+      const s=ac.createMediaElementSource(v),d=ac.createMediaStreamDestination();
+      s.connect(d);d.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+    }catch(e){ac=null}
+  }else v.muted=true;
+  const chunks=[];
+  const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:b.v,audioBitsPerSecond:keepAudio?b.a:undefined});
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  let cancelled=false,raf=0;
+  const draw=()=>{cx.drawImage(v,0,0,o.w,o.h);const p=Math.min(1,v.currentTime/info.d);fill.style.width=(p*100).toFixed(1)+'%';status.textContent=`正在压缩… ${Math.round(p*100)}%（剩余约 ${dur(info.d-v.currentTime)}）`};
+  const loop=v.requestVideoFrameCallback?()=>{draw();raf=v.requestVideoFrameCallback(loop)}:()=>{draw();raf=requestAnimationFrame(loop)};
+  const done=new Promise(r=>{rec.onstop=r});
+  job={cancel(){cancelled=true;v.pause();if(rec.state!=='inactive')rec.stop()}};
+  v.onended=()=>{draw();setTimeout(()=>{if(rec.state!=='inactive')rec.stop()},150)};
+  if(ac&&ac.state==='suspended')await ac.resume();
+  cx.drawImage(v,0,0,o.w,o.h);
+  rec.start(1000);
+  await v.play();
+  loop();
+  await done;
+  if(v.cancelVideoFrameCallback)v.cancelVideoFrameCallback(raf);else cancelAnimationFrame(raf);
+  stream.getTracks().forEach(t=>t.stop());if(ac)ac.close();v.removeAttribute('src');v.load();
+  job=null;
+  if(cancelled){status.textContent='已取消。';fill.style.width='0';return}
+  outBlob=new Blob(chunks,{type:mime.split(';')[0]});
+  fill.style.width='100%';status.textContent='完成。';
+  showResult();
+}
+
+
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// 快速通道：MP4/MOV → 解封装 → 硬件解码 → 缩放 → 硬件编码 H.264 → 封装 MP4，声音原样拷贝
+async function demux(file){
+  const mp4=MP4Box.createFile();
+  const DS=window.DataStream||MP4Box.DataStream;
+  let vt=null,at=null,vs=[],as=[],ready;
+  const ok=new Promise((r,j)=>{ready=r;mp4.onError=j});
+  mp4.onReady=i=>{
+    vt=i.videoTracks[0];at=i.audioTracks[0];
+    if(vt)mp4.setExtractionOptions(vt.id,'v',{nbSamples:500});
+    if(at)mp4.setExtractionOptions(at.id,'a',{nbSamples:500});
+    mp4.start();ready(i);
+  };
+  mp4.onSamples=(id,u,list)=>{const t=u==='v'?vs:as;for(const x of list)t.push({k:x.is_sync,ts:x.cts*1e6/x.timescale,dts:x.dts*1e6/x.timescale,d:x.duration*1e6/x.timescale,data:x.data});mp4.releaseUsedSamples(id,list[list.length-1].number+1)};
+  const step=8<<20;let off=0;
+  while(off<file.size){
+    const buf=await file.slice(off,off+step).arrayBuffer();buf.fileStart=off;off+=buf.byteLength;
+    mp4.appendBuffer(buf);
+    status.textContent=`正在读取视频… ${Math.round(off/file.size*100)}%`;
+  }
+  mp4.flush();
+  const info2=await Promise.race([ok,sleep(3000).then(()=>null)]);
+  if(!info2||!vt)throw new Error('notmp4');
+  const trak=mp4.getTrackById(vt.id),e=trak.mdia.minf.stbl.stsd.entries[0];
+  const box=e.avcC||e.hvcC||e.vpcC||e.av1C;let desc;
+  if(box){const ds=new DS(undefined,0,DS.BIG_ENDIAN);box.write(ds);desc=new Uint8Array(ds.buffer,8)}
+  let aDesc=null;
+  if(at){try{const ae=mp4.getTrackById(at.id).mdia.minf.stbl.stsd.entries[0];aDesc=ae.esds.esd.descs[0].descs[0].data}catch(x){}}
+  const m=vt.matrix||[65536,0,0,0,65536,0];
+  let rot=(Math.round(Math.atan2(m[1],m[0])*180/Math.PI)+360)%360;
+  if(![0,90,180,270].includes(rot))rot=0;
+  vs.sort((a,b)=>a.dts-b.dts);
+  return{vt,at,vs,as,desc,aDesc,rot};
+}
+async function pickEnc(w,h,br){
+  const lv=w*h>2228224?'33':'28';
+  for(const c of[`avc1.6400${lv}`,`avc1.4d00${lv}`,`avc1.4200${lv}`]){
+    for(const hw of['prefer-hardware','no-preference']){
+      const cfg={codec:c,width:w,height:h,bitrate:br,framerate:30,avc:{format:'avc'},hardwareAcceleration:hw,latencyMode:'quality'};
+      try{if((await VideoEncoder.isConfigSupported(cfg)).supported)return cfg}catch(x){}
+    }
+  }
+  return null;
+}
+async function fastCompress(){
+  if(!window.VideoEncoder||!window.VideoDecoder||!window.MP4Box||!window.Mp4Muxer)throw new Error('nofast');
+  const D=await demux(src.file);
+  const keepAudio=val('aud')==='1'&&D.at&&D.aDesc&&/^mp4a/.test(D.at.codec)&&D.as.length;
+  const dcfg={codec:D.vt.codec.startsWith('vp08')?'vp8':D.vt.codec,codedWidth:D.vt.video.width,codedHeight:D.vt.video.height,description:D.desc};
+  if(!(await VideoDecoder.isConfigSupported(dcfg)).supported)throw new Error('nodec');
+  // 编码尺寸按未旋转的原始画面算，旋转信息写回文件
+  const cw=D.vt.video.width,ch=D.vt.video.height,r=+val('res'),short=Math.min(cw,ch);
+  const k=!r||short<=r?1:r/short,w=Math.round(cw*k/2)*2,h=Math.round(ch*k/2)*2;
+  const b=bitrate();
+  const ecfg=await pickEnc(w,h,b.v);
+  if(!ecfg)throw new Error('noenc');
+  const target=new Mp4Muxer.ArrayBufferTarget();
+  const muxer=new Mp4Muxer.Muxer({target,fastStart:'in-memory',firstTimestampBehavior:'offset',
+    video:{codec:'avc',width:w,height:h,rotation:D.rot},
+    audio:keepAudio?{codec:'aac',numberOfChannels:D.at.audio.channel_count,sampleRate:D.at.audio.sample_rate}:undefined});
+  let err=null,n=0,cancelled=false;
+  const total=D.vs.length;
+  const enc=new VideoEncoder({output:(c,m)=>{muxer.addVideoChunk(c,m);n++},error:e=>err=e});
+  enc.configure(ecfg);
+  const cv=new OffscreenCanvas(w,h),cx=cv.getContext('2d');
+  let fi=0;
+  const dec=new VideoDecoder({error:e=>err=e,output:f=>{
+    if(err||enc.state==='closed'){f.close();return}
+    let out=f;
+    if(f.displayWidth!==w||f.displayHeight!==h){cx.drawImage(f,0,0,w,h);out=new VideoFrame(cv,{timestamp:f.timestamp,duration:f.duration??undefined});f.close()}
+    enc.encode(out,{keyFrame:fi++%60===0});out.close();
+  }});
+  dec.configure(dcfg);
+  job={cancel(){cancelled=true}};
+  const t0=performance.now();
+  const fail=e=>{try{dec.close()}catch(x){}try{enc.close()}catch(x){}throw e};
+  for(let i=0;i<total;i++){
+    if(err)fail(err);if(cancelled)break;
+    while(dec.decodeQueueSize>16||enc.encodeQueueSize>8){await sleep(2);if(err)fail(err)}
+    const s=D.vs[i];
+    dec.decode(new EncodedVideoChunk({type:s.k?'key':'delta',timestamp:s.ts,duration:s.d,data:s.data}));
+    if(i%15===0){
+      const p=n/total,el=(performance.now()-t0)/1000;
+      fill.style.width=(p*100).toFixed(1)+'%';
+      status.textContent=`正在压缩… ${Math.round(p*100)}%`+(p>.03?`（剩余约 ${dur(el/p*(1-p))}）`:'');
+      await sleep(0);
+    }
+  }
+  if(!cancelled){try{await dec.flush();await enc.flush()}catch(e){fail(err||e)}}
+  try{dec.close();enc.close()}catch(x){}job=null;
+  if(err)throw err;
+  if(cancelled){status.textContent='已取消。';fill.style.width='0';return}
+  if(keepAudio){
+    const t0a=D.as[0].ts;
+    D.as.forEach((s,i)=>muxer.addAudioChunkRaw(s.data,'key',s.ts-t0a,s.d,i?undefined:{decoderConfig:{codec:D.at.codec,numberOfChannels:D.at.audio.channel_count,sampleRate:D.at.audio.sample_rate,description:D.aDesc}}));
+  }
+  muxer.finalize();
+  outExt='mp4';outBlob=new Blob([target.buffer],{type:'video/mp4'});
+  fill.style.width='100%';status.textContent=`完成，用时 ${dur((performance.now()-t0)/1000)}。`;
+  showResult();
+}
+async function compress(){
+  try{await fastCompress();return}
+  catch(e){
+    job=null;
+    const m=e&&e.message;
+    if(!['nofast','notmp4','nodec','noenc'].includes(m))console.warn('fast path failed',e);
+  }
+  status.textContent='这个视频只能用慢速模式（实时录制）压缩…';
+  await slowCompress();
+}
+
+function showResult(){
+  const a=src.file.size,n=outBlob.size,max=Math.max(a,n);
+  const pct=Math.round((1-n/a)*100);
+  $('saved').textContent=pct>0?`缩小了 ${pct}%`:'没有变小';
+  $('cmp').innerHTML='';
+  [['原视频',a,''],['压缩后',n,'n']].forEach(([k,x,c])=>{
+    const d=document.createElement('div');d.className=c;
+    const l=document.createElement('span');l.textContent=k;
+    const s=document.createElement('s');s.style.width=(x/max*100).toFixed(1)+'%';
+    const w=document.createElement('span');w.append(s);
+    const e=document.createElement('em');e.textContent=mb(x);
+    d.append(l,w,e);$('cmp').append(d);
+  });
+  const out=$('out');if(out.src)URL.revokeObjectURL(out.src);out.src=URL.createObjectURL(outBlob);
+  $('dlnote').textContent=pct>0?'先播放一下确认画质，再下载。':'原视频已经压得很小了。试试更低的分辨率或「小」画质。';
+  $('result').style.display='block';
+  $('dl').hidden=!(standalone||dlApi);
+  if(!standalone&&!dlApi)$('dlnote').textContent+=' 在这里无法直接下载：在压缩后的视频上点右键（手机长按）选「视频另存为」即可保存。';
+}
+
+go.addEventListener('click',async()=>{
+  if(!info)return;
+  go.disabled=true;stop.hidden=false;$('result').style.display='none';
+  try{await compress()}catch(e){status.textContent='压缩失败：'+(e&&e.message||e)}
+  go.disabled=false;stop.hidden=true;
+});
+stop.addEventListener('click',()=>job&&job.cancel());
+$('again').addEventListener('click',()=>fileIn.click());
+$('dl').addEventListener('click',async()=>{
+  if(!outBlob)return;
+  const name=src.file.name.replace(/\.[^.]+$/,'')+'-compressed.'+outExt;
+  if(standalone){
+    const a=document.createElement('a');a.href=$('out').src;a.download=name;document.body.append(a);a.click();a.remove();
+    $('dlnote').textContent='已开始下载。';return;
+  }
+  if(!dlApi)return;
+  try{await dlApi.save({filename:name,data:outBlob});$('dlnote').textContent='已保存。'}
+  catch(e){$('dlnote').textContent=e&&e.code==='declined'?'已取消下载。':'下载没成功：在视频上点右键（手机长按）选「视频另存为」也可以保存。'}
+});
+
+if(!standalone)claude.use('downloads').then(d=>{dlApi=d;if(outBlob)$('dl').hidden=!d}).catch(()=>{});
+}
+</script>
+</body>
+</html>
