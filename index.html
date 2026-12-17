@@ -266,6 +266,29 @@ async function slowCompress(){
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 // 快速通道：MP4/MOV → 解封装 → 硬件解码 → 缩放 → 硬件编码 H.264 → 封装 MP4，声音原样拷贝
+
+// 在原始字节里找 esds 盒子，取出 AAC 的 AudioSpecificConfig
+function scanEsds(a){
+  for(let i=4;i<a.length-30;i++){
+    if(a[i]!==0x65||a[i+1]!==0x73||a[i+2]!==0x64||a[i+3]!==0x73)continue;
+    try{
+      let p=i+8;
+      const len=()=>{let n=0,b;do{b=a[p++];n=n<<7|b&127}while(b&128);return n};
+      if(a[p++]!==3)continue;len();p+=2;const fl=a[p++];
+      if(fl&128)p+=2;if(fl&64)p+=1+a[p];if(fl&32)p+=2;
+      if(a[p++]!==4)continue;len();
+      if(a[p]!==0x40&&a[p]!==0x67)continue;p+=13;
+      if(a[p++]!==5)continue;const n=len();
+      if(n<2||n>64)continue;return a.slice(p,p+n);
+    }catch(x){}
+  }
+  return null;
+}
+function ascFor(rate,ch){
+  const R=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350];
+  const fi=Math.max(0,R.indexOf(rate));
+  return new Uint8Array([(2<<3)|(fi>>1),((fi&1)<<7)|(ch<<3)]);
+}
 async function demux(file){
   const mp4=MP4Box.createFile();
   const DS=window.DataStream||MP4Box.DataStream;
@@ -278,9 +301,10 @@ async function demux(file){
     mp4.start();ready(i);
   };
   mp4.onSamples=(id,u,list)=>{const t=u==='v'?vs:as;for(const x of list)t.push({k:x.is_sync,ts:x.cts*1e6/x.timescale,dts:x.dts*1e6/x.timescale,d:x.duration*1e6/x.timescale,data:x.data});mp4.releaseUsedSamples(id,list[list.length-1].number+1)};
-  const step=8<<20;let off=0;
+  const step=8<<20;let off=0,rawEsds=null;
   while(off<file.size){
     const buf=await file.slice(off,off+step).arrayBuffer();buf.fileStart=off;off+=buf.byteLength;
+    if(!rawEsds)rawEsds=scanEsds(new Uint8Array(buf));
     mp4.appendBuffer(buf);
     status.textContent=`正在读取视频… ${Math.round(off/file.size*100)}%`;
   }
@@ -291,12 +315,17 @@ async function demux(file){
   const box=e.avcC||e.hvcC||e.vpcC||e.av1C;let desc;
   if(box){const ds=new DS(undefined,0,DS.BIG_ENDIAN);box.write(ds);desc=new Uint8Array(ds.buffer,8)}
   let aDesc=null;
-  if(at){try{const ae=mp4.getTrackById(at.id).mdia.minf.stbl.stsd.entries[0];aDesc=ae.esds.esd.descs[0].descs[0].data}catch(x){}}
+  if(at){
+    try{const ae=mp4.getTrackById(at.id).mdia.minf.stbl.stsd.entries[0];aDesc=ae.esds.esd.descs[0].descs[0].data}catch(x){}
+    // iPhone / QuickTime 的 MOV 把音频配置放在 mp4box 读不到的地方：直接从文件字节里找，找不到就按 AAC-LC 生成
+    if(!aDesc&&/^mp4a/.test(at.codec))aDesc=rawEsds||ascFor(at.audio.sample_rate,at.audio.channel_count);
+  }
   const m=vt.matrix||[65536,0,0,0,65536,0];
   let rot=(Math.round(Math.atan2(m[1],m[0])*180/Math.PI)+360)%360;
   if(![0,90,180,270].includes(rot))rot=0;
   vs.sort((a,b)=>a.dts-b.dts);
-  return{vt,at,vs,as,desc,aDesc,rot};
+  const hasSound=info2.tracks.some(t=>{try{return mp4.getTrackById(t.id).mdia.hdlr.handler==='soun'}catch(x){return t.type==='audio'}});
+  return{vt,at,vs,as,desc,aDesc,rot,hasSound};
 }
 async function pickEnc(w,h,br){
   const lv=w*h>2228224?'33':'28';
@@ -311,7 +340,9 @@ async function pickEnc(w,h,br){
 async function fastCompress(){
   if(!window.VideoEncoder||!window.VideoDecoder||!window.MP4Box||!window.Mp4Muxer)throw new Error('nofast');
   const D=await demux(src.file);
-  const keepAudio=val('aud')==='1'&&D.at&&D.aDesc&&/^mp4a/.test(D.at.codec)&&D.as.length;
+  const wantAudio=val('aud')==='1'&&D.hasSound;
+  if(wantAudio&&!(D.at&&D.as.length&&D.aDesc&&/^mp4a/.test(D.at.codec)))throw new Error('noaudio');
+  const keepAudio=wantAudio;
   const dcfg={codec:D.vt.codec.startsWith('vp08')?'vp8':D.vt.codec,codedWidth:D.vt.video.width,codedHeight:D.vt.video.height,description:D.desc};
   if(!(await VideoDecoder.isConfigSupported(dcfg)).supported)throw new Error('nodec');
   // 编码尺寸按未旋转的原始画面算，旋转信息写回文件
@@ -358,7 +389,7 @@ async function fastCompress(){
   if(cancelled){status.textContent='已取消。';fill.style.width='0';return}
   if(keepAudio){
     const t0a=D.as[0].ts;
-    D.as.forEach((s,i)=>muxer.addAudioChunkRaw(s.data,'key',s.ts-t0a,s.d,i?undefined:{decoderConfig:{codec:D.at.codec,numberOfChannels:D.at.audio.channel_count,sampleRate:D.at.audio.sample_rate,description:D.aDesc}}));
+    D.as.forEach((s,i)=>muxer.addAudioChunkRaw(s.data,'key',s.ts-t0a,s.d,i?undefined:{decoderConfig:{codec:/^mp4a\./.test(D.at.codec)?D.at.codec:'mp4a.40.2',numberOfChannels:D.at.audio.channel_count,sampleRate:D.at.audio.sample_rate,description:D.aDesc}}));
   }
   muxer.finalize();
   outExt='mp4';outBlob=new Blob([target.buffer],{type:'video/mp4'});
@@ -366,13 +397,15 @@ async function fastCompress(){
   showResult();
 }
 async function compress(){
+  let e0='';
   try{await fastCompress();return}
   catch(e){
+    e0=e&&e.message;
     job=null;
     const m=e&&e.message;
-    if(!['nofast','notmp4','nodec','noenc'].includes(m))console.warn('fast path failed',e);
+    if(!['nofast','notmp4','nodec','noenc','noaudio'].includes(m))console.warn('fast path failed',e);
   }
-  status.textContent='这个视频只能用慢速模式（实时录制）压缩…';
+  status.textContent=e0==='noaudio'?'这个视频的声音格式不能直接保留，改用慢速模式（实时录制）以保留声音…':'这个视频只能用慢速模式（实时录制）压缩…';
   await slowCompress();
 }
 
